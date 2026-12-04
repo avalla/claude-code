@@ -201,6 +201,25 @@ compliance or measured token savings.
   Pins are written before notes; a later notes failure leaves the imported pins
   in place and reports the error.
 
+## Version 0.3.1 fixes
+
+Found by checking real sessions, not the test kit:
+
+- The three tools returned plain objects, which Claude Code refuses at runtime
+  for a plugin tool, so every `context_notes`, `context_history` and
+  `context_usage` call failed live. Results are now JSON strings. Across 64 real
+  compactions in 19 sessions, a checkpoint had been saved 2 times.
+- The 75% and 90% reminders measured against the model's whole window, but
+  auto-compaction can run earlier (`autoCompactWindow`; 467,000 of 1,000,000
+  tokens in the session checked), so they never fired. They now measure against
+  the auto-compaction threshold, falling back to the window percentage.
+- `context_usage` returned the full breakdown (grid, every skill, tool and
+  agent), about 84 KB. It now returns the category totals, about 1 KB.
+
+Still open: archived text is stored unredacted (a secret printed by a tool is
+kept in plain text), there is no retention policy, and each message is a small
+file (one session reached 14,000 files).
+
 [Personal installation](docs/INSTALLATION.md) keeps Claude's working directory
 at the project you choose, without requiring `--plugin-dir`.
 [Verification](docs/VERIFICATION.md) distinguishes dispatcher tests from live

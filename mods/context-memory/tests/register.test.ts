@@ -4,6 +4,11 @@ import { bytes, textOf } from '../hooks/register'
 
 tier('user')
 const DIR = '/config/context-memory/main'
+// Claude Code accepts only a string or content blocks from a plugin tool.
+function out(r: { result?: unknown }) {
+  expect(typeof r.result).toEqual('string')
+  return JSON.parse(r.result as string)
+}
 
 function world(on: On, files = new Map<string, string>(), failWrites = false, onRead = () => {}) {
   mock.env(on, { CLAUDE_CONFIG_DIR: '/config' })
@@ -28,10 +33,10 @@ describe('register', () => {
   test('notes survive reads, reject oversized UTF-8 writes and clear explicitly', async ($, on) => {
     world(on)
     const tool = 'mcp__context-memory__context_notes' as const
-    expect((await $.tool.call({ tool, text: 'next: verify' })).result).toEqual({ text: 'next: verify', bytes: 12, maxBytes: 16384 })
+    expect(out(await $.tool.call({ tool, text: 'next: verify' }))).toEqual({ text: 'next: verify', bytes: 12, maxBytes: 16384 })
     expect((await $.tool.call({ tool, text: '😀'.repeat(4097) })).deny).toContain('previous notes preserved')
-    expect((await $.tool.call({ tool })).result).toEqual({ text: 'next: verify', bytes: 12, maxBytes: 16384 })
-    expect((await $.tool.call({ tool, text: '' })).result).toEqual({ text: '', bytes: 0, maxBytes: 16384 })
+    expect(out(await $.tool.call({ tool }))).toEqual({ text: 'next: verify', bytes: 12, maxBytes: 16384 })
+    expect(out(await $.tool.call({ tool, text: '' }))).toEqual({ text: '', bytes: 0, maxBytes: 16384 })
   })
 
   test('reinjects a persisted checkpoint without changing existing blocks', async ($, on) => {
@@ -51,10 +56,10 @@ describe('register', () => {
     }
     const tool = 'mcp__context-memory__context_history' as const
     const search = await $.tool.call({ tool, query: 'needle' })
-    expect(search.result).toEqual({ matches: [{ id: '000000000002', uuid: JSON.parse(files.get(`${DIR}/history/000000000002.json`)!).uuid, role: 'user', truncated: true, excerpt: ('needle ' + 'x'.repeat(34000)).slice(0, 500) }], nextCursor: null, totalRecords: 2, archiveError: '' })
+    expect(out(search)).toEqual({ matches: [{ id: '000000000002', uuid: JSON.parse(files.get(`${DIR}/history/000000000002.json`)!).uuid, role: 'user', truncated: true, excerpt: ('needle ' + 'x'.repeat(34000)).slice(0, 500) }], nextCursor: null, totalRecords: 2, archiveError: '' })
     const page = await $.tool.call({ tool, id: '000000000002' })
-    expect((page.result as { text: string }).text.length).toEqual(12000)
-    expect((page.result as { nextOffset: number }).nextOffset).toEqual(12000)
+    expect(out(page).text.length).toEqual(12000)
+    expect(out(page).nextOffset).toEqual(12000)
     expect((await $.tool.call({ tool, id: '../notes' })).deny).toContain('Invalid record id')
     expect((await $.tool.call({ tool, cursor: -1 })).deny).toContain('Expected an integer')
   })
@@ -78,7 +83,7 @@ describe('register', () => {
     const result = await $.session.append({ door: 'note', origin: { kind: 'composer' }, uuid: 'keep', message: { type: 'user', content: [{ type: 'text', text: 'keep this' }] } })
     expect(result.message?.content).toEqual([{ type: 'text', text: 'keep this' }])
     const search = await $.tool.call({ tool: 'mcp__context-memory__context_history' })
-    expect((search.result as { archiveError: string }).archiveError).toContain('fs.write')
+    expect(out(search).archiveError).toContain('fs.write')
   })
 
   test('refuses persistence when there is no local configuration directory', async ($, on) => {
@@ -112,6 +117,14 @@ describe('register', () => {
     expect(result.context?.[1]).toContain('Update context_notes')
   })
 
+  test('reminds against the auto-compaction threshold, not the whole window', async ($, on) => {
+    world(on)
+    on('session.usage', ($, e) => ({ value: { startedAt: 0, context: { window: 1000000, tokens: 380000, percent: 38, ...(e.breakdown ? { breakdown: { autoCompactThreshold: 500000 } as never } : {}) }, rateLimits: [] } }))
+    on('prompt.submit', ($, e) => ({ text: e.text, context: e.context }))
+    const result = await $.prompt.submit({ text: 'continue', origin: { kind: 'composer' }, wait: false })
+    expect(result.context?.[0]).toContain('at least 75%')
+  })
+
   test('uses a local summary for the context meter', async ($, on) => {
     world(on)
     on('session.usage', ($, e) => {
@@ -119,7 +132,7 @@ describe('register', () => {
       return { value: { startedAt: 0, context: { window: 200000, percent: 25 }, rateLimits: [] } }
     })
     const result = await $.tool.call({ tool: 'mcp__context-memory__context_usage' })
-    expect((result.result as { context: { percent: number } }).context.percent).toEqual(25)
+    expect(out(result).context.percent).toEqual(25)
   })
 
   test('bounds search to 100 records even when a page contains no matches', async ($, on) => {
@@ -131,9 +144,9 @@ describe('register', () => {
     world(on, files)
     const tool = 'mcp__context-memory__context_history' as const
     const first = await $.tool.call({ tool, query: 'needle' })
-    expect(first.result).toEqual({ matches: [], nextCursor: 100, totalRecords: 101, archiveError: '' })
+    expect(out(first)).toEqual({ matches: [], nextCursor: 100, totalRecords: 101, archiveError: '' })
     const second = await $.tool.call({ tool, query: 'needle', cursor: 100 })
-    expect((second.result as { matches: unknown[] }).matches.length).toEqual(1)
+    expect(out(second).matches.length).toEqual(1)
     expect((await $.tool.call({ tool, id: '000000000101', query: 'needle' })).deny).toContain('cannot be combined')
   })
 
@@ -150,7 +163,7 @@ describe('register', () => {
     const files = world(on, new Map([[path, JSON.stringify({ id: '000000000001', text: 'safe', unexpected: 'x'.repeat(100000) })]]))
     const tool = 'mcp__context-memory__context_history' as const
     const result = await $.tool.call({ tool, id: '000000000001' })
-    expect(JSON.stringify(result.result).length < 1000).toEqual(true)
+    expect((result.result as string).length < 1000).toEqual(true)
     files.set(path, JSON.stringify({ text: 'x'.repeat(32769) }))
     expect((await $.tool.call({ tool, id: '000000000001' })).deny).toContain('Invalid or oversized')
   })
@@ -177,7 +190,7 @@ describe('register', () => {
     let rebuilt = ''
     while (offset !== null) {
       const result = await $.tool.call({ tool: 'mcp__context-memory__context_history', id: '000000000001', view: 'full', offset })
-      const page = result.result as { text: string, nextOffset: number | null }
+      const page = out(result) as { text: string, nextOffset: number | null }
       expect(page.text.length <= 12000).toEqual(true)
       rebuilt += page.text
       offset = page.nextOffset
@@ -239,7 +252,7 @@ describe('register', () => {
     const input = { tool: 'mcp__context-memory__context_history', id: '000000000001', view: 'full' }
     expect((await $.tool.call(input)).deny).toContain('legacy_truncated')
     files.set(path, JSON.stringify({ id: '000000000001', text: 'short' }))
-    expect((await $.tool.call(input)).result).toEqual({ id: '000000000001', text: 'short', offset: 0, totalChars: 5, complete: true, nextOffset: null })
+    expect(out(await $.tool.call(input))).toEqual({ id: '000000000001', text: 'short', offset: 0, totalChars: 5, complete: true, nextOffset: null })
     files.set(path, JSON.stringify({ id: '000000000001', text: 'short', fullText: { status: 'complete', totalChars: 10, chunks: [{ index: 0, offset: 1, length: 10 }] } }))
     expect((await $.tool.call(input)).deny).toContain('Invalid chunks')
   })

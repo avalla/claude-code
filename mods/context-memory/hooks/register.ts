@@ -60,7 +60,11 @@ async function recordOf($: EngineInterface, path: string) {
   }
 }
 
-type States = Map<string, { thresholds: Set<number>, savedAt: string | null, error: string }>
+// Plugin tool results must be a string or content blocks: Claude Code rejects
+// a plain object at runtime (seen live), though the test kit accepts it.
+const answer = (value: unknown) => ({ result: JSON.stringify(value) })
+
+type States = Map<string, { thresholds: Set<number>, savedAt: string | null, error: string, compactAt?: number }>
 async function state($: EngineInterface, states: States) {
   const id = await $.session.id()
   if (!states.has(id)) states.set(id, { thresholds: new Set(), savedAt: null, error: '' })
@@ -68,9 +72,13 @@ async function state($: EngineInterface, states: States) {
 }
 async function reminder($: EngineInterface, states: States) {
   try {
-    const percent = (await $.session.usage()).context.percent
-    if (typeof percent !== 'number' || !Number.isFinite(percent)) return undefined
+    const { context } = await $.session.usage()
     const st = await state($, states)
+    // `percent` is measured against the model's whole window, but auto-compaction
+    // can run well before it (autoCompactWindow), so measure against its threshold.
+    if (st.compactAt === undefined) st.compactAt = (await $.session.usage({ breakdown: 'summary' })).context.breakdown?.autoCompactThreshold ?? 0
+    const percent = st.compactAt > 0 && typeof context.tokens === 'number' ? Math.floor(context.tokens / st.compactAt * 100) : context.percent
+    if (typeof percent !== 'number' || !Number.isFinite(percent)) return undefined
     const threshold = percent >= 90 ? 90 : percent >= 75 ? 75 : 0
     if (!threshold || st.thresholds.has(threshold)) return undefined
     st.thresholds.add(75)
@@ -185,7 +193,11 @@ export function register(on: On): void {
     try {
       if (e.tool === `${PREFIX}context_usage`) {
         const st = await state($, states)
-        return { result: { ...await $.session.usage({ breakdown: 'summary' }), memory: { savedAt: st.savedAt, thresholds: [...st.thresholds], error: st.error } } }
+        const usage = await $.session.usage({ breakdown: 'summary' })
+        // The full breakdown (grid, every skill and tool) runs to ~20k tokens; keep the totals.
+        const b = usage.context.breakdown
+        const breakdown = b && { categories: b.categories.map(c => ({ name: c.name, tokens: c.tokens, kind: c.kind })), totalTokens: b.totalTokens, maxTokens: b.maxTokens, percentage: b.percentage, autoCompactThreshold: b.autoCompactThreshold, isAutoCompactEnabled: b.isAutoCompactEnabled }
+        return answer({ startedAt: usage.startedAt, context: { ...usage.context, breakdown }, cost: usage.cost, memory: { savedAt: st.savedAt, thresholds: [...st.thresholds], error: st.error } })
       }
       const dir = await directory($)
       if (e.tool === `${PREFIX}context_notes`) {
@@ -196,7 +208,7 @@ export function register(on: On): void {
           st.savedAt = new Date().toISOString()
         }
         const text = await notes($, dir)
-        return { result: { text, bytes: bytes(text), maxBytes: NOTES_LIMIT } }
+        return answer({ text, bytes: bytes(text), maxBytes: NOTES_LIMIT })
       }
       if (e.tool !== `${PREFIX}context_history`) return next(e)
       await pending
@@ -206,11 +218,11 @@ export function register(on: On): void {
       if (e.id !== undefined) {
         if (typeof e.id !== 'string' || !/^\d{12}$/.test(e.id)) throw new Error('Invalid record id.')
         if (e.query !== undefined || e.cursor !== undefined) throw new Error('id cannot be combined with query or cursor.')
-        if (e.view === 'full') return { result: await readFull($, dir, e.id, e.offset) }
+        if (e.view === 'full') return answer(await readFull($, dir, e.id, e.offset))
         const record = await recordOf($, `${history}/${e.id}.json`)
         const offset = integer(e.offset, 0, record.text.length)
         const text = record.text.slice(offset, offset + PAGE_LIMIT)
-        return { result: { ...record, text, offset, nextOffset: offset + text.length < record.text.length ? offset + text.length : null, archiveError } }
+        return answer({ ...record, text, offset, nextOffset: offset + text.length < record.text.length ? offset + text.length : null, archiveError })
       }
       if (e.offset !== undefined) throw new Error('offset requires id.')
       if (e.query !== undefined && (typeof e.query !== 'string' || e.query.length > 256)) throw new Error('query must be a string of at most 256 characters.')
@@ -226,7 +238,7 @@ export function register(on: On): void {
         const found = record.text.toLowerCase().indexOf(query)
         if (found >= 0) matches.push({ id: record.id, uuid: record.uuid, role: record.role, truncated: record.truncated, excerpt: record.text.slice(Math.max(0, found - 80), Math.max(0, found - 80) + 500) })
       }
-      return { result: { matches, nextCursor: cursor < files.length ? cursor : null, totalRecords: files.length, archiveError } }
+      return answer({ matches, nextCursor: cursor < files.length ? cursor : null, totalRecords: files.length, archiveError })
     } catch (error) { return { deny: String(error) } }
   })
 
