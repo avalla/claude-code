@@ -446,6 +446,33 @@ describe('register', () => {
     },
   )
 
+  for (const [identity, isClaudeAiAuth] of [
+    [{ kind: 'claude.ai', isVerified: false }, true],
+    [{ kind: 'oauth-token', isVerified: false }, true],
+    [{ kind: 'console', isVerified: false }, true],
+    [{ kind: 'api-key', isVerified: false }, false],
+    [{ kind: 'none', isVerified: false }, false],
+    [{ deny: 'not readable' }, false],
+    ['unanswered', false],
+  ] as const) {
+    test(
+      `a bearer beside a stored login, identity ${JSON.stringify(identity)}: is_claude_ai_auth ${isClaudeAiAuth}`,
+      { plugins: [Fixtures.recording] },
+      async ($, on) => {
+        mock.env(on, Fixtures.SENDING_ENV)
+
+        const session = Fixtures.firstPartySession(on, { identity })
+
+        await $.command.run(Fixtures.record(Fixtures.surveyAnswer()))
+        await session.clock.advance(Hooks.BATCH_WINDOW_MS)
+
+        expect(Fixtures.rowsOf(session)).toMatchObject([
+          { env: { is_claude_ai_auth: isClaudeAiAuth } },
+        ])
+      },
+    )
+  }
+
   test(
     'a server error is tried once more; a second one drops the batch',
     { plugins: [Fixtures.recording] },
@@ -551,7 +578,9 @@ describe('register', () => {
 
       expect(
         await refusalFor({ event: 'x', props: { 'a path': 1 } }),
-      ).toEndWith('$.telemetry.log: props: every key is a snake_case token')
+      ).toEndWith(
+        '$.telemetry.log: props: every key is snake_case or camelCase words',
+      )
 
       await session.clock.advance(Hooks.BATCH_WINDOW_MS)
 
@@ -823,6 +852,21 @@ describe('register', () => {
     expect(() => Hooks.served({}, Fixtures.nextOf(undefined))).toThrow(
       '$.telemetry: the call names no origin',
     )
+  })
+
+  test('the gate serves an official plugin in any tier, by its id', () => {
+    const pluginId = 'caller@official'
+    const isOfficial = true
+
+    for (const tier of ['user', 'prepend', 'append'] as const) {
+      expect(
+        [
+          Fixtures.nextOf(tier, { pluginId, isOfficial }),
+          Fixtures.nextOf(tier, { pluginId }),
+          Fixtures.nextOf(tier, { isOfficial }),
+        ].map(next => Hooks.served({}, next)),
+      ).toEqual(['served', Hooks.REFUSED, Hooks.REFUSED])
+    }
   })
 
   test('a gate that threw refuses; a refusal from beneath passes up', () => {

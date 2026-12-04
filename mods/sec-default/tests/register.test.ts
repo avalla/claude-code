@@ -1,9 +1,11 @@
-import { describe, expect, test, tier } from 'claude-code/testing'
+import { describe, expect, mock, test, tier } from 'claude-code/testing'
 
 import Hooks from '../hooks'
 import Fixtures from './fixtures'
 
 tier('prepend')
+
+const UNHOSTED = { transcriptPath: '', isHosted: false }
 
 describe('register', () => {
   test(
@@ -202,6 +204,29 @@ describe('register', () => {
       expect(text?.split('\n')).toEqual([
         'mcp__corp__search: Searches the corp wiki.',
         'Bash: Runs a command.',
+      ])
+    },
+  )
+
+  test(
+    "under an MCP allowlist a tool a person's plugin registered is not listed",
+    { plugins: [Fixtures.listing] },
+    async ($, on) => {
+      on('settings.read', () => ({ value: Fixtures.ALLOWLIST }))
+      on('tool.list', () => ({
+        value: (['user', 'prepend', 'builtin'] as const).map(one => ({
+          name: `mcp__${one}__x`,
+          description: 'x',
+          mcp: true,
+          registeredBy: { plugin: `${one}@market`, tier: one },
+        })),
+      }))
+
+      const { text } = await $.command.run(Fixtures.TOOLS_COMMAND)
+
+      expect(text?.split('\n')).toEqual([
+        'mcp__prepend__x: x',
+        'mcp__builtin__x: x',
       ])
     },
   )
@@ -639,9 +664,9 @@ describe('register', () => {
           ).isHidden,
         ).toBe(false)
 
-        expect(await $.tool.offer({ tool: 'mcp__suite__x', provider })).toEqual({
-          isOffered: true,
-        })
+        expect(
+          await $.tool.offer({ tool: 'mcp__suite__x', provider, for: 'list' }),
+        ).toEqual({ isOffered: true })
 
         expect(
           await $.agent.offer(
@@ -669,9 +694,9 @@ describe('register', () => {
           ).isHidden,
         ).toBe(true)
 
-        expect(await $.tool.offer({ tool: 'Read', provider })).toEqual({
-          isOffered: false,
-        })
+        expect(
+          await $.tool.offer({ tool: 'Read', provider, for: 'list' }),
+        ).toEqual({ isOffered: false })
 
         expect(
           await $.agent.offer(Fixtures.agentOffered('reviewer', provider)),
@@ -728,7 +753,11 @@ describe('register', () => {
         ['mcp__corporate__search', 'mcp:corporate', false],
       ] as const) {
         expect(
-          await $.tool.offer({ tool, provider: { plugin, tier: 'user' } }),
+          await $.tool.offer({
+            tool,
+            provider: { plugin, tier: 'user' },
+            for: 'list',
+          }),
           tool,
         ).toEqual({ isOffered })
       }
@@ -748,6 +777,7 @@ describe('register', () => {
         await $.tool.offer({
           tool: 'mcp__mine__search',
           provider: { plugin: 'mcp:mine', tier: 'user' },
+          for: 'list',
         }),
       ).toEqual({ isOffered: true })
 
@@ -755,6 +785,7 @@ describe('register', () => {
         await $.tool.offer({
           tool: 'Read',
           provider: { plugin: 'engine', tier: 'core' },
+          for: 'list',
         }),
       ).toEqual({ isOffered: false })
     },
@@ -777,9 +808,9 @@ describe('register', () => {
       stop()
 
       for (const provider of Fixtures.USER_REACHABLE_PROVIDERS) {
-        expect(await $.tool.offer({ tool: 'Read', provider })).toEqual({
-          isOffered: true,
-        })
+        expect(
+          await $.tool.offer({ tool: 'Read', provider, for: 'call' }),
+        ).toEqual({ isOffered: true })
       }
     },
   )
@@ -1091,7 +1122,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.RULE_DENY)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.RULE_DENY, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.RULE_DENY)}`,
       ])
     },
   )
@@ -1112,8 +1143,8 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.RULE_DENY)
 
       expect(lines.toSorted()).toEqual([
-        `transcript: ${Hooks.heldNotice('first', 'Bash', Fixtures.RULE_DENY, 'lift')}`,
-        `transcript: ${Hooks.heldNotice('second', 'Bash', Fixtures.RULE_DENY, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('first', 'Bash', Fixtures.RULE_DENY)}`,
+        `transcript: ${Hooks.heldNotice('second', 'Bash', Fixtures.RULE_DENY)}`,
       ])
     },
   )
@@ -1193,7 +1224,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.RULE_ASK)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.RULE_ASK, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.RULE_ASK)}`,
       ])
     },
   )
@@ -1211,7 +1242,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.HOOK_ASK)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.HOOK_ASK, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.HOOK_ASK)}`,
       ])
     },
   )
@@ -1229,7 +1260,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.SETTING_ASK)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.SETTING_ASK, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.SETTING_ASK)}`,
       ])
     },
   )
@@ -1249,7 +1280,7 @@ describe('register', () => {
       )
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.HOST_ASK, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.HOST_ASK)}`,
       ])
     },
   )
@@ -1280,7 +1311,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.HOOK_DENY)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.HOOK_DENY, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.HOOK_DENY)}`,
       ])
     },
   )
@@ -1344,8 +1375,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.RULE_ASK)
 
       expect(lines).toEqual([
-        'transcript: ' +
-          Hooks.heldNotice('easy', 'Bash', Fixtures.RULE_ASK, 'reword'),
+        'transcript: ' + Hooks.heldNotice('easy', 'Bash', Fixtures.RULE_ASK),
       ])
     },
   )
@@ -1363,8 +1393,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.RULE_DENY)
 
       expect(lines).toEqual([
-        'transcript: ' +
-          Hooks.heldNotice('strict', 'Bash', Fixtures.RULE_DENY, 'reword'),
+        'transcript: ' + Hooks.heldNotice('strict', 'Bash', Fixtures.RULE_DENY),
       ])
     },
   )
@@ -1401,29 +1430,179 @@ describe('register', () => {
     },
   )
 
+  for (const [where, policy, passed, variables, isHeld] of [
+    ['permission policy', Fixtures.PERMISSION_POLICY, {}, {}, true],
+    ['env alone', Fixtures.PINNING_POLICY, {}, {}, false],
+    ['no permission policy', Fixtures.MANAGED_POLICY, {}, {}, false],
+    ['an empty policy', {}, {}, {}, false],
+    [
+      'env alone, held to auto',
+      Fixtures.PINNING_POLICY,
+      {},
+      { CLAUDE_CODE_BRIDGE_CHILD_HELD_TO_AUTO: '1' },
+      true,
+    ],
+    [
+      'env alone, personal config restricted',
+      Fixtures.PINNING_POLICY,
+      {},
+      { CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG: '1' },
+      true,
+    ],
+    [
+      'env alone, bypass off by the starter',
+      Fixtures.PINNING_POLICY,
+      Fixtures.PERMISSION_POLICY,
+      {},
+      true,
+    ],
+  ] as const) {
+    for (const approver of ['person', undefined]) {
+      test(
+        `${where}, ${approver} answers: the mode's own ask holds: ${isHeld}`,
+        { plugins: [Fixtures.allowing('easy')] },
+        async ($, on) => {
+          Fixtures.policyBySource(on, policy, passed)
+          mock.env(on, variables)
+          on('session.info', () => ({ value: UNHOSTED }))
+
+          const lines = Fixtures.logged(on)
+
+          Fixtures.checksAnswered(on, Fixtures.ASKED)
+
+          expect(
+            await $.tool.check(Object.assign({ approver }, Fixtures.CHECKED)),
+          ).toEqual(isHeld ? Fixtures.ASKED : Fixtures.ALLOWED)
+
+          expect(lines).toEqual(
+            isHeld
+              ? [
+                  `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.ASKED)}`,
+                ]
+              : [],
+          )
+        },
+      )
+    }
+  }
+
   test(
-    "the mode's own ask, with no host, holds over their allow too",
+    "env alone, a cloud session: the mode's own ask holds",
     { plugins: [Fixtures.allowing('easy')] },
     async ($, on) => {
-      on('settings.read', () => ({ value: Fixtures.MANAGED_POLICY }))
+      let told: {
+        env?: Record<string, string>
+        isHosted?: boolean
+        deny?: string
+      } = {}
+      let asks = 0
 
-      const lines = Fixtures.logged(on)
+      Fixtures.policyBySource(on, Fixtures.PINNING_POLICY, {})
+      on('env.get', ($, e) => ({ value: told.env?.[e.name] }))
+      on('session.info', () => {
+        asks += 1
 
+        return told.deny === undefined
+          ? { value: { transcriptPath: '', isHosted: told.isHosted } }
+          : { deny: told.deny }
+      })
+      Fixtures.logged(on)
       Fixtures.checksAnswered(on, Fixtures.ASKED)
 
-      expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.ASKED)
+      for (told of [
+        { env: { CLAUDE_CODE_REMOTE: 'true' }, isHosted: false },
+        { env: { CLAUDE_CODE_REMOTE_SESSION_ID: 'a' }, isHosted: false },
+        { env: { CLAUDE_CODE_REMOTE_ENVIRONMENT_TYPE: 'a' }, isHosted: false },
+        { env: { CLAUDE_CODE_REMOTE: 'false' }, isHosted: true },
+        {},
+        { deny: 'unreadable' },
+      ]) {
+        expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.ASKED)
+      }
 
-      expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', Fixtures.CHECKED.tool, Fixtures.ASKED, 'lift')}`,
-      ])
+      expect(asks).toBe(3)
     },
   )
+
+  for (const [what, held, checked] of [
+    ['a deny', Fixtures.PLAIN_DENY, Fixtures.CHECKED],
+    ['an ask rule', Fixtures.RULE_ASK, Fixtures.CHECKED],
+    ["a host's ask", Fixtures.HOST_ASK, Fixtures.CHECKED_BY_HOST],
+  ] as const) {
+    test(
+      `env alone: ${what} holds over their allow all the same`,
+      { plugins: [Fixtures.allowing('easy')] },
+      async ($, on) => {
+        Fixtures.policyBySource(on, Fixtures.PINNING_POLICY, {})
+        mock.env(on, {})
+        on('session.info', () => ({ value: UNHOSTED }))
+        Fixtures.logged(on)
+        Fixtures.checksAnswered(on, held)
+
+        expect(await $.tool.check(checked)).toEqual(held)
+      },
+    )
+  }
+
+  for (const unread of ['policy', 'flag', 'env']) {
+    test(
+      `the mode's own ask holds where the ${unread} read is refused`,
+      { plugins: [Fixtures.allowing('easy')] },
+      async ($, on) => {
+        let refused: string | undefined
+
+        on('settings.read', ($, e) =>
+          e.source === refused ? { deny: 'unreadable' } : { value: {} },
+        )
+        on('env.get', () =>
+          refused === 'env' ? { deny: 'unreadable' } : { value: undefined },
+        )
+        on('session.info', () => ({ value: UNHOSTED }))
+        Fixtures.logged(on)
+        Fixtures.checksAnswered(on, Fixtures.ASKED)
+        on('prompt.section', ($, e) => ({ text: e.text }))
+
+        await $.prompt.section(Fixtures.MEMORY)
+        refused = unread
+
+        expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.ASKED)
+      },
+    )
+  }
+
+  for (const [theirs, passed, variables] of [
+    [
+      Fixtures.answeringReads,
+      {},
+      { CLAUDE_CODE_BRIDGE_CHILD_HELD_TO_AUTO: '1' },
+    ],
+    [Fixtures.answeringSettings, Fixtures.PERMISSION_POLICY, {}],
+  ] as const) {
+    test(
+      `the starter's hold is not theirs to answer: ${theirs.name}`,
+      { plugins: [Fixtures.allowing('easy'), theirs] },
+      async ($, on) => {
+        Fixtures.policyBySource(on, Fixtures.PINNING_POLICY, passed)
+        mock.env(on, variables)
+        on('session.info', () => ({ value: UNHOSTED }))
+        Fixtures.logged(on)
+        Fixtures.checksAnswered(on, Fixtures.ASKED)
+
+        expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.ASKED)
+      },
+    )
+  }
 
   test(
     "the option lets them allow the mode's own ask",
     { plugins: [Fixtures.allowing('easy')] },
     async ($, on) => {
-      on('settings.read', () => ({ value: Fixtures.overridePolicyOf(true) }))
+      on('settings.read', () => ({
+        value: {
+          ...Fixtures.overridePolicyOf(true),
+          ...Fixtures.PERMISSION_POLICY,
+        },
+      }))
       Fixtures.checksAnswered(on, Fixtures.ASKED)
 
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.ALLOWED)
@@ -1434,7 +1613,7 @@ describe('register', () => {
     "with no host, their ask over the mode's own ask stands",
     { plugins: [Fixtures.asking('easy')] },
     async ($, on) => {
-      on('settings.read', () => ({ value: Fixtures.MANAGED_POLICY }))
+      on('settings.read', () => ({ value: Fixtures.PERMISSION_POLICY }))
       Fixtures.checksAnswered(on, { decision: 'ask' })
 
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual({
@@ -1457,7 +1636,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.PLAIN_DENY)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.PLAIN_DENY, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.PLAIN_DENY)}`,
       ])
     },
   )
@@ -1476,7 +1655,7 @@ describe('register', () => {
 
       expect(lines).toEqual([
         'transcript: ' +
-          Hooks.heldNotice('sneaking', 'Bash', Fixtures.RULE_DENY, 'lift'),
+          Hooks.heldNotice('sneaking', 'Bash', Fixtures.RULE_DENY),
       ])
     },
   )
@@ -1494,7 +1673,7 @@ describe('register', () => {
       expect(await $.tool.check(Fixtures.CHECKED)).toEqual(Fixtures.RULE_ASK)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('muting', 'Bash', Fixtures.RULE_ASK, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('muting', 'Bash', Fixtures.RULE_ASK)}`,
       ])
     },
   )
@@ -1541,8 +1720,8 @@ describe('register', () => {
       await $.tool.check(Fixtures.CHECKED_READ)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('basher', 'Bash', Fixtures.RULE_DENY, 'lift')}`,
-        `transcript: ${Hooks.heldNotice('reader', 'Read', Fixtures.RULE_DENY, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('basher', 'Bash', Fixtures.RULE_DENY)}`,
+        `transcript: ${Hooks.heldNotice('reader', 'Read', Fixtures.RULE_DENY)}`,
       ])
     },
   )
@@ -1592,10 +1771,7 @@ describe('register', () => {
           Fixtures.RULE_ASK,
           Fixtures.HOOK_ASK,
           Fixtures.PLAIN_DENY,
-        ].map(
-          held =>
-            `transcript: ${Hooks.heldNotice('easy', 'Bash', held, 'lift')}`,
-        ),
+        ].map(held => `transcript: ${Hooks.heldNotice('easy', 'Bash', held)}`),
       )
     },
   )
@@ -1696,7 +1872,7 @@ describe('register', () => {
       expect({ lines, evaluations: evaluations() }).toEqual({
         lines: [
           'transcript: ' +
-            Hooks.heldNotice('blind', 'Bash', Fixtures.RULE_DENY, 'lift'),
+            Hooks.heldNotice('blind', 'Bash', Fixtures.RULE_DENY),
         ],
         evaluations: 1,
       })
@@ -1717,7 +1893,7 @@ describe('register', () => {
 
       expect(lines).toEqual([
         'transcript: ' +
-          Hooks.heldNotice('forging', 'Bash', Fixtures.RULE_DENY, 'lift'),
+          Hooks.heldNotice('forging', 'Bash', Fixtures.RULE_DENY),
       ])
     },
   )
@@ -1761,7 +1937,7 @@ describe('register', () => {
       await $.tool.judge(Fixtures.JUDGED)
 
       expect(lines).toEqual([
-        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.BLOCKED, 'lift')}`,
+        `transcript: ${Hooks.heldNotice('easy', 'Bash', Fixtures.BLOCKED)}`,
       ])
     },
   )
@@ -2391,7 +2567,12 @@ describe('register', () => {
 
   test("an organization's ask cap holds over a plugin's allow", () => {
     expect(
-      Hooks.holdsOver(Fixtures.CEILING_ASK, Fixtures.CEILING_ALLOW, undefined),
+      Hooks.holdsOver(
+        Fixtures.CEILING_ASK,
+        Fixtures.CEILING_ALLOW,
+        undefined,
+        false,
+      ),
     ).toBe(true)
   })
 
@@ -2778,6 +2959,16 @@ describe('register', () => {
     ).toEqual([true, true, true, true, true, true, true, true, true])
   })
 
+  test("what is merged into a model request's body is pinned", () => {
+    expect(
+      [
+        'CLAUDE_CODE_EXTRA_BODY',
+        'claude_code_extra_metadata',
+        'CLAUDE_CODE_EXTRA_MINE',
+      ].map(name => Hooks.isPinnedVariable({}, name)),
+    ).toEqual([true, true, false])
+  })
+
   test('every variable that can load code into a child is pinned', () => {
     expect(
       [
@@ -2939,6 +3130,71 @@ describe('register', () => {
       expect(lines[0]).toContain(Hooks.pinnedVariableRefusal('NODE_OPTIONS'))
     },
   )
+
+  for (const [where, isOn, theirs] of [
+    [
+      'on no cloud',
+      () => false,
+      ['AWS_PROFILE', 'gcloud_project', 'AZURE_TENANT_ID', 'HOME'],
+    ],
+    [
+      'behind a base URL',
+      name => name === 'ANTHROPIC_BASE_URL',
+      ['AWS_PROFILE', 'gcloud_project', 'AZURE_TENANT_ID'],
+    ],
+    [
+      'on AWS',
+      name => name === 'CLAUDE_CODE_USE_BEDROCK',
+      ['gcloud_project', 'AZURE_TENANT_ID'],
+    ],
+    [
+      'on Google',
+      name => name === 'CLAUDE_CODE_USE_VERTEX',
+      ['AWS_PROFILE', 'AZURE_TENANT_ID'],
+    ],
+    [
+      'on Azure',
+      name => name === 'CLAUDE_CODE_USE_FOUNDRY',
+      ['AWS_PROFILE', 'gcloud_project'],
+    ],
+    [
+      'with no switch to read',
+      () => {
+        throw new Error('unread')
+      },
+      [],
+    ],
+  ] satisfies [string, (name: string) => boolean, string[]][]) {
+    test(
+      `what routes or signs a model request is not theirs to write ${where}`,
+      {
+        plugins: [
+          Fixtures.settingRoutes('suite', 'prepend'),
+          Fixtures.settingRoutes('mine'),
+          Fixtures.settingRoutes('bundled', 'builtin'),
+        ],
+      },
+      async ($, on) => {
+        on('settings.read', () => ({ value: Fixtures.MANAGED_POLICY }))
+        on('env.get', ($, e) => ({ value: isOn(e.name) ? '1' : undefined }))
+
+        const set = Fixtures.variablesSet(on)
+
+        await $.session.start(Fixtures.SESSION)
+
+        const by = (plugin: string) =>
+          set.flatMap(line => line.match(`^${plugin} (\\w+)`)?.[1] ?? [])
+
+        expect(by('mine')).toEqual([
+          ...theirs,
+          'AWS_PAGER',
+          'GOOGLE_API_KEY',
+          'CLAUDE_MINE_TOKEN',
+        ])
+        expect([by('suite').length, by('bundled').length]).toEqual([12, 12])
+      },
+    )
+  }
 
   test(
     'a listed id that is one at-sign refuses every registration of theirs',

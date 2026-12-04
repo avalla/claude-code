@@ -3,6 +3,7 @@ import type {
   HttpInit,
   HttpResponse,
   SessionAuthorization,
+  SessionIdentity,
   SessionMachine,
   SessionRepo,
   SessionVersion,
@@ -29,6 +30,11 @@ export type TelemetryDeps = {
   authorize: () => Promise<SessionAuthorization>
 
   /**
+   * How the session is signed in; rejects on an engine without the read.
+   */
+  identity: () => Promise<SessionIdentity>
+
+  /**
    * The session's id, for the batch.
    */
   id: () => Promise<string>
@@ -45,8 +51,7 @@ export type TelemetryDeps = {
   isInteractive: () => Promise<boolean>
 
   /**
-   * Reads, before each batch, the build's user type and every analytics-off
-   * variable.
+   * Reads, before each batch, the user type and every analytics-off variable.
    */
   environment: () => Promise<Environment>
 
